@@ -1,6 +1,6 @@
-# RAG FastAPI Starter
+# DocSense
 
-A small retrieval-augmented generation (RAG) API built with FastAPI. You add documents, then ask questions, and the answers come from those documents with sources attached.
+Ask questions about your own documents and get answers with the sources they came from. DocSense is a retrieval-augmented generation (RAG) API built with FastAPI.
 
 ## How it works
 
@@ -31,7 +31,7 @@ curl -X POST localhost:8000/ask -H 'Content-Type: application/json' \
 With Docker:
 
 ```bash
-docker build -t rag-starter . && docker run -p 8000:8000 -e OPENAI_API_KEY rag-starter
+docker build -t docsense . && docker run -p 8000:8000 -e OPENAI_API_KEY docsense
 ```
 
 ## Tests

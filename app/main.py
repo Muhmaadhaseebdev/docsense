@@ -10,7 +10,7 @@ from app.chunking import chunk_text
 from app.providers import FakeProvider, OpenAIProvider, Provider
 from app.store import InMemoryVectorStore
 
-app = FastAPI(title="RAG FastAPI Starter", version="0.1.0")
+app = FastAPI(title="DocSense", version="0.1.0")
 
 
 class IngestRequest(BaseModel):
