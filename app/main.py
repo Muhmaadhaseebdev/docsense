@@ -1,0 +1,87 @@
+"""FastAPI app: ingest documents, then ask questions answered from them."""
+
+import os
+from functools import lru_cache
+
+from fastapi import Depends, FastAPI
+from pydantic import BaseModel, Field
+
+from app.chunking import chunk_text
+from app.providers import FakeProvider, OpenAIProvider, Provider
+from app.store import InMemoryVectorStore
+
+app = FastAPI(title="RAG FastAPI Starter", version="0.1.0")
+
+
+class IngestRequest(BaseModel):
+    doc_id: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1)
+
+
+class IngestResponse(BaseModel):
+    doc_id: str
+    chunks: int
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    k: int = Field(default=4, ge=1, le=20)
+
+
+class Source(BaseModel):
+    doc_id: str
+    chunk: int
+    score: float
+    text: str
+
+
+class AskResponse(BaseModel):
+    answer: str
+    sources: list[Source]
+
+
+@lru_cache
+def get_provider() -> Provider:
+    if os.getenv("OPENAI_API_KEY"):
+        return OpenAIProvider()
+    return FakeProvider()
+
+
+@lru_cache
+def get_store() -> InMemoryVectorStore:
+    return InMemoryVectorStore()
+
+
+@app.get("/health")
+def health(store: InMemoryVectorStore = Depends(get_store)) -> dict:
+    return {"status": "ok", "chunks": len(store)}
+
+
+@app.post("/documents", response_model=IngestResponse)
+def ingest(
+    body: IngestRequest,
+    provider: Provider = Depends(get_provider),
+    store: InMemoryVectorStore = Depends(get_store),
+) -> IngestResponse:
+    chunks = chunk_text(body.doc_id, body.text)
+    if chunks:
+        store.add(chunks, provider.embed([chunk.text for chunk in chunks]))
+    return IngestResponse(doc_id=body.doc_id, chunks=len(chunks))
+
+
+@app.post("/ask", response_model=AskResponse)
+def ask(
+    body: AskRequest,
+    provider: Provider = Depends(get_provider),
+    store: InMemoryVectorStore = Depends(get_store),
+) -> AskResponse:
+    query_vector = provider.embed([body.question])[0]
+    results = store.search(query_vector, k=body.k)
+    answer = provider.answer(body.question, [r.chunk.text for r in results])
+    return AskResponse(
+        answer=answer,
+        sources=[
+            Source(doc_id=r.chunk.doc_id, chunk=r.chunk.index, score=round(r.score, 4), text=r.chunk.text)
+            for r in results
+        ],
+    )
