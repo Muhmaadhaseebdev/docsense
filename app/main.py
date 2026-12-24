@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.chunking import chunk_text
 from app.providers import FakeProvider, OpenAIProvider, Provider
-from app.store import InMemoryVectorStore
+from app.store import InMemoryVectorStore, VectorStore
 
 app = FastAPI(title="DocSense", version="0.1.0")
 
@@ -48,12 +48,18 @@ def get_provider() -> Provider:
 
 
 @lru_cache
-def get_store() -> InMemoryVectorStore:
+def get_store() -> VectorStore:
+    """Use PostgreSQL when DATABASE_URL is set, otherwise keep vectors in memory."""
+    dsn = os.getenv("DATABASE_URL")
+    if dsn:
+        from app.pg_store import PgVectorStore
+
+        return PgVectorStore(dsn)
     return InMemoryVectorStore()
 
 
 @app.get("/health")
-def health(store: InMemoryVectorStore = Depends(get_store)) -> dict:
+def health(store: VectorStore = Depends(get_store)) -> dict:
     return {"status": "ok", "chunks": len(store)}
 
 
@@ -61,7 +67,7 @@ def health(store: InMemoryVectorStore = Depends(get_store)) -> dict:
 def ingest(
     body: IngestRequest,
     provider: Provider = Depends(get_provider),
-    store: InMemoryVectorStore = Depends(get_store),
+    store: VectorStore = Depends(get_store),
 ) -> IngestResponse:
     chunks = chunk_text(body.doc_id, body.text)
     if chunks:
@@ -73,7 +79,7 @@ def ingest(
 def ask(
     body: AskRequest,
     provider: Provider = Depends(get_provider),
-    store: InMemoryVectorStore = Depends(get_store),
+    store: VectorStore = Depends(get_store),
 ) -> AskResponse:
     query_vector = provider.embed([body.question])[0]
     results = store.search(query_vector, k=body.k)

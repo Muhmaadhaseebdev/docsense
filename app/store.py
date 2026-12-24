@@ -1,7 +1,8 @@
-"""In-memory vector store with cosine similarity search."""
+"""Vector stores. The in-memory store is the default; see pg_store.py for PostgreSQL."""
 
 import threading
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 
@@ -12,6 +13,16 @@ from app.chunking import Chunk
 class SearchResult:
     chunk: Chunk
     score: float
+
+
+class VectorStore(Protocol):
+    """What the API needs from a store. Adding a document replaces earlier chunks with the same doc_id."""
+
+    def __len__(self) -> int: ...
+
+    def add(self, chunks: list[Chunk], vectors: np.ndarray) -> None: ...
+
+    def search(self, query_vector: np.ndarray, k: int = 4, min_score: float = 0.0) -> list[SearchResult]: ...
 
 
 class InMemoryVectorStore:
