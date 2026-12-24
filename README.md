@@ -34,24 +34,42 @@ With Docker:
 docker build -t docsense . && docker run -p 8000:8000 -e OPENAI_API_KEY docsense
 ```
 
+## Store vectors in PostgreSQL
+
+By default vectors are kept in memory and are lost when the app restarts. Set `DATABASE_URL` to store them in PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension instead. Similarity search then runs inside the database using cosine distance.
+
+The quickest way is Docker Compose, which starts PostgreSQL with pgvector and the API together:
+
+```bash
+docker compose up --build
+```
+
+To use your own database, point `DATABASE_URL` at it. The app creates the extension and the `chunks` table on startup:
+
+```bash
+export DATABASE_URL=postgresql://user:password@localhost:5432/docsense
+uvicorn app.main:app --reload
+```
+
 ## Tests
 
 ```bash
 python -m pytest -q
 ```
 
-Tests run on every push through GitHub Actions.
+The store tests run against PostgreSQL too when `TEST_DATABASE_URL` is set; otherwise they are skipped. GitHub Actions runs everything on every push, with a pgvector service container.
 
 ## Project layout
 
 - `app/chunking.py`: splits text into overlapping chunks on word boundaries
 - `app/providers.py`: OpenAI provider and a deterministic fake provider for tests
-- `app/store.py`: in-memory vector store with cosine similarity search
+- `app/store.py`: the store interface and an in-memory store with cosine similarity search
+- `app/pg_store.py`: PostgreSQL store using pgvector
 - `app/main.py`: FastAPI routes
 
 ## Roadmap
 
-- [ ] Store vectors in PostgreSQL with pgvector
+- [x] Store vectors in PostgreSQL with pgvector
 - [ ] Hybrid search (keyword + vector) with reranking
 - [ ] Streaming answers
 - [ ] An evaluation set to check answer quality when prompts or models change

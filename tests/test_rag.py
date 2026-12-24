@@ -1,4 +1,3 @@
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -35,29 +34,6 @@ def test_chunking_rejects_bad_settings():
 
 def test_empty_text_gives_no_chunks():
     assert chunk_text("doc", "   ") == []
-
-
-def test_store_returns_closest_chunk_first():
-    provider = FakeProvider()
-    chunks = chunk_text("a", "postgres stores rows in tables") + chunk_text("b", "cats sleep most of the day")
-    store = InMemoryVectorStore()
-    store.add(chunks, provider.embed([c.text for c in chunks]))
-    results = store.search(provider.embed(["where do cats sleep"])[0], k=2)
-    assert results[0].chunk.doc_id == "b"
-
-
-def test_reingesting_a_document_replaces_it():
-    provider = FakeProvider()
-    store = InMemoryVectorStore()
-    first = chunk_text("a", "old version")
-    store.add(first, provider.embed([c.text for c in first]))
-    second = chunk_text("a", "new version")
-    store.add(second, provider.embed([c.text for c in second]))
-    assert len(store) == 1
-
-
-def test_search_on_empty_store():
-    assert InMemoryVectorStore().search(np.ones(8)) == []
 
 
 def test_ingest_and_ask(client):
