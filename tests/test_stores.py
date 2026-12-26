@@ -82,3 +82,25 @@ def test_empty_store_returns_nothing(store):
 def test_mismatched_lengths_are_rejected(store):
     with pytest.raises(ValueError):
         store.add(chunk_text("a", "some text"), np.ones((2, provider.dim)))
+
+
+def test_keyword_search_finds_exact_terms(store):
+    _add(store, "a", "the deploy failed with error E4021")
+    _add(store, "b", "the deploy finished without problems")
+    results = store.keyword_search("E4021", k=5)
+    assert [r.chunk.doc_id for r in results] == ["a"]
+    assert results[0].score > 0
+
+
+def test_keyword_search_ranks_more_matching_words_first(store):
+    _add(store, "a", "invoices are emailed monthly")
+    _add(store, "b", "refund invoices are emailed within two days")
+    _add(store, "c", "cats sleep most of the day")
+    results = store.keyword_search("refund invoices", k=5)
+    # Chunks matching only some of the words still count, ranked below fuller matches.
+    assert [r.chunk.doc_id for r in results] == ["b", "a"]
+
+
+def test_keyword_search_ignores_stopwords_only_queries(store):
+    _add(store, "a", "the cat is on the mat")
+    assert store.keyword_search("the is on", k=5) == []
