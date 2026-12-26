@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.chunking import chunk_text
 from app.providers import FakeProvider, OpenAIProvider, Provider
+from app.retrieval import SearchMode, retrieve
 from app.store import InMemoryVectorStore, VectorStore
 
 app = FastAPI(title="DocSense", version="0.1.0")
@@ -26,6 +27,8 @@ class IngestResponse(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     k: int = Field(default=4, ge=1, le=20)
+    mode: SearchMode = Field(default="vector", description="vector, keyword, or hybrid (both, merged)")
+    rerank: bool = Field(default=False, description="Rescore a wider pool of candidates before keeping the top k")
 
 
 class Source(BaseModel):
@@ -81,8 +84,7 @@ def ask(
     provider: Provider = Depends(get_provider),
     store: VectorStore = Depends(get_store),
 ) -> AskResponse:
-    query_vector = provider.embed([body.question])[0]
-    results = store.search(query_vector, k=body.k)
+    results = retrieve(body.question, store, provider, k=body.k, mode=body.mode, use_reranker=body.rerank)
     answer = provider.answer(body.question, [r.chunk.text for r in results])
     return AskResponse(
         answer=answer,
