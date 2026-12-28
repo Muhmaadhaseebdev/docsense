@@ -2,7 +2,8 @@
 
 Chunks live in one table with their embeddings, so data survives restarts and
 can be shared by several API instances. Similarity search runs in the database
-with pgvector's cosine distance operator (<=>).
+with pgvector's cosine distance operator (<=>). Keyword search uses PostgreSQL's
+built-in full-text search on a generated tsvector column with a GIN index.
 """
 
 import numpy as np
@@ -20,6 +21,20 @@ CREATE TABLE IF NOT EXISTS chunks (
     embedding  vector  NOT NULL,
     PRIMARY KEY (doc_id, chunk_idx)
 );
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS tsv tsvector
+    GENERATED ALWAYS AS (to_tsvector('english', text)) STORED;
+CREATE INDEX IF NOT EXISTS chunks_tsv_idx ON chunks USING GIN (tsv);
+"""
+
+# plainto_tsquery joins words with AND, so a chunk would need every word of the
+# question. Swapping the operator to OR lets ts_rank_cd reward partial matches.
+KEYWORD_QUERY = """
+WITH q AS (SELECT replace(plainto_tsquery('english', %s)::text, ' & ', ' | ')::tsquery AS query)
+SELECT doc_id, chunk_idx, text, ts_rank_cd(tsv, q.query) AS score
+FROM chunks, q
+WHERE tsv @@ q.query
+ORDER BY score DESC, doc_id, chunk_idx
+LIMIT %s
 """
 
 
@@ -74,4 +89,12 @@ class PgVectorStore:
             SearchResult(chunk=Chunk(doc_id=doc_id, index=idx, text=text), score=float(score))
             for doc_id, idx, text, score in rows
             if score is not None and score > min_score
+        ]
+
+    def keyword_search(self, query: str, k: int = 4) -> list[SearchResult]:
+        with psycopg.connect(self.dsn) as conn:
+            rows = conn.execute(KEYWORD_QUERY, (query, k)).fetchall()
+        return [
+            SearchResult(chunk=Chunk(doc_id=doc_id, index=idx, text=text), score=float(score))
+            for doc_id, idx, text, score in rows
         ]
