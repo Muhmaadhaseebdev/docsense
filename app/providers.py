@@ -7,6 +7,7 @@ swapped for another model provider, or for a fake one in tests.
 import hashlib
 import json
 import os
+from collections.abc import Iterator
 from typing import Protocol
 
 import numpy as np
@@ -18,6 +19,10 @@ class Provider(Protocol):
     def embed(self, texts: list[str]) -> np.ndarray: ...
 
     def answer(self, question: str, context: list[str]) -> str: ...
+
+    def stream_answer(self, question: str, context: list[str]) -> Iterator[str]:
+        """Yield the answer in pieces as the model writes it. Joined together they equal `answer`."""
+        ...
 
     def rerank(self, question: str, passages: list[str]) -> list[float]:
         """Return one relevance score per passage, higher meaning more useful for answering the question."""
@@ -48,16 +53,19 @@ class OpenAIProvider:
         return np.array([item.embedding for item in response.data], dtype=np.float32)
 
     def answer(self, question: str, context: list[str]) -> str:
-        passages = "\n\n".join(f"[{i + 1}] {text}" for i, text in enumerate(context))
         response = self.client.chat.completions.create(
-            model=self.chat_model,
-            temperature=0,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": f"Context:\n{passages}\n\nQuestion: {question}"},
-            ],
+            model=self.chat_model, temperature=0, messages=answer_messages(question, context)
         )
         return response.choices[0].message.content or ""
+
+    def stream_answer(self, question: str, context: list[str]) -> Iterator[str]:
+        stream = self.client.chat.completions.create(
+            model=self.chat_model, temperature=0, messages=answer_messages(question, context), stream=True
+        )
+        for event in stream:
+            # The last event can arrive with no choices, and role-only deltas carry no content.
+            if event.choices and event.choices[0].delta.content:
+                yield event.choices[0].delta.content
 
     def rerank(self, question: str, passages: list[str]) -> list[float]:
         """Score all passages in one chat call. Falls back to the incoming order if the reply can't be used."""
@@ -72,6 +80,15 @@ class OpenAIProvider:
             ],
         )
         return parse_rerank_scores(response.choices[0].message.content or "", len(passages))
+
+
+def answer_messages(question: str, context: list[str]) -> list[dict[str, str]]:
+    """Chat messages asking the model to answer from numbered passages. Shared by `answer` and `stream_answer`."""
+    passages = "\n\n".join(f"[{i + 1}] {text}" for i, text in enumerate(context))
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": f"Context:\n{passages}\n\nQuestion: {question}"},
+    ]
 
 
 def parse_rerank_scores(reply: str, count: int) -> list[float]:
@@ -108,6 +125,13 @@ class FakeProvider:
         if not context:
             return "I don't know."
         return f"Based on [1]: {context[0]}"
+
+    def stream_answer(self, question: str, context: list[str]) -> Iterator[str]:
+        """Yield the same answer one word at a time, keeping the spaces so the pieces join back exactly."""
+        text = self.answer(question, context)
+        words = text.split(" ")
+        for i, word in enumerate(words):
+            yield word if i == len(words) - 1 else word + " "
 
     def rerank(self, question: str, passages: list[str]) -> list[float]:
         """Share of the question's words that appear in each passage."""
