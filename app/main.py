@@ -4,12 +4,14 @@ import os
 from functools import lru_cache
 
 from fastapi import Depends, FastAPI
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.chunking import chunk_text
 from app.providers import FakeProvider, OpenAIProvider, Provider
 from app.retrieval import SearchMode, retrieve
-from app.store import InMemoryVectorStore, VectorStore
+from app.store import InMemoryVectorStore, SearchResult, VectorStore
+from app.streaming import answer_events
 
 app = FastAPI(title="DocSense", version="0.1.0")
 
@@ -78,6 +80,12 @@ def ingest(
     return IngestResponse(doc_id=body.doc_id, chunks=len(chunks))
 
 
+def to_sources(results: list[SearchResult]) -> list[Source]:
+    return [
+        Source(doc_id=r.chunk.doc_id, chunk=r.chunk.index, score=round(r.score, 4), text=r.chunk.text) for r in results
+    ]
+
+
 @app.post("/ask", response_model=AskResponse)
 def ask(
     body: AskRequest,
@@ -86,10 +94,23 @@ def ask(
 ) -> AskResponse:
     results = retrieve(body.question, store, provider, k=body.k, mode=body.mode, use_reranker=body.rerank)
     answer = provider.answer(body.question, [r.chunk.text for r in results])
-    return AskResponse(
-        answer=answer,
-        sources=[
-            Source(doc_id=r.chunk.doc_id, chunk=r.chunk.index, score=round(r.score, 4), text=r.chunk.text)
-            for r in results
-        ],
+    return AskResponse(answer=answer, sources=to_sources(results))
+
+
+@app.post("/ask/stream", response_class=StreamingResponse)
+def ask_stream(
+    body: AskRequest,
+    provider: Provider = Depends(get_provider),
+    store: VectorStore = Depends(get_store),
+) -> StreamingResponse:
+    """Same as /ask, but sends the answer as Server-Sent Events while the model writes it."""
+    # Retrieval runs before the response starts, so a failure here is still a normal HTTP error.
+    results = retrieve(body.question, store, provider, k=body.k, mode=body.mode, use_reranker=body.rerank)
+    sources = [source.model_dump() for source in to_sources(results)]
+    tokens = provider.stream_answer(body.question, [r.chunk.text for r in results])
+    return StreamingResponse(
+        answer_events(sources, tokens),
+        media_type="text/event-stream",
+        # Stop proxies such as nginx from buffering the stream into one late response.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
