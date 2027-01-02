@@ -48,6 +48,23 @@ curl -X POST localhost:8000/ask -H 'Content-Type: application/json' \
 
 The `score` on each source depends on the last step that ranked it: cosine similarity for `vector`, a keyword score for `keyword`, the fused RRF score for `hybrid`, and the reranker's score when `rerank` is on.
 
+## Streaming answers
+
+`POST /ask/stream` takes the same body as `/ask` but sends the answer as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) while the model writes it, so a chat UI can show text right away instead of waiting for the whole reply.
+
+```bash
+curl -N -X POST localhost:8000/ask/stream -H 'Content-Type: application/json' \
+  -d '{"question": "How long do refunds take?"}'
+```
+
+The stream is a series of events, each with a JSON `data` line:
+
+1. `sources`: the passages the answer is based on (the same list `/ask` returns), sent once before any text
+2. `token`: a piece of the answer, `{"text": "..."}`; join them in order to get the full answer
+3. `done`: the answer is complete
+
+Retrieval runs before the stream starts, so bad input or a failed search still returns a normal HTTP error. If the model fails partway through, the status code has already been sent, so the stream ends with an `error` event instead of `done`. With OpenAI the tokens come straight from the chat completion stream; the fake provider sends its answer one word at a time.
+
 ## Store vectors in PostgreSQL
 
 By default vectors are kept in memory and are lost when the app restarts. Set `DATABASE_URL` to store them in PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension instead. Similarity search then runs inside the database using cosine distance.
@@ -81,11 +98,12 @@ The store tests run against PostgreSQL too when `TEST_DATABASE_URL` is set; othe
 - `app/pg_store.py`: PostgreSQL store using pgvector and full-text search
 - `app/keyword.py`: tokenizing and BM25 scoring
 - `app/retrieval.py`: vector, keyword and hybrid retrieval, Reciprocal Rank Fusion and reranking
+- `app/streaming.py`: Server-Sent Events formatting for `/ask/stream`
 - `app/main.py`: FastAPI routes
 
 ## Roadmap
 
 - [x] Store vectors in PostgreSQL with pgvector
 - [x] Hybrid search (keyword + vector) with reranking
-- [ ] Streaming answers
+- [x] Streaming answers
 - [ ] An evaluation set to check answer quality when prompts or models change
